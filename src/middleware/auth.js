@@ -11,7 +11,8 @@ export async function authenticate(req, res, next) {
             });
         }
 
-        const token = authHeader.split("")[-1];
+        const token = authHeader.slice(7);
+
         const payload = verifyAccessToken(token);
 
         const user = await prisma.user.findUnique({
@@ -34,7 +35,11 @@ export async function authenticate(req, res, next) {
 
         req.user = user;
         next();
-    } catch {
+    } catch (error) {
+        if (process.env.NODE_ENV !== "test") {
+            console.error("Authentication error:", error);
+        }
+
         return res.status(401).json({
             error: "Invalid or expired access token",
         });

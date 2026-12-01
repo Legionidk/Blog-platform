@@ -1,6 +1,4 @@
 export function errorHandler(err, req, res, next) {
-    console.error(err);
-
     if (err.code === "P2002") {
         return res.status(409).json({
             error: "Resource already exists",
@@ -19,6 +17,8 @@ export function errorHandler(err, req, res, next) {
             error: "Related resource does not exist",
         });
     }
+
+    console.error(err);
 
     const response = {
         error: "Internal server error",
