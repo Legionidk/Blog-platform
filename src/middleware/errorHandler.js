@@ -20,7 +20,14 @@ export function errorHandler(err, req, res, next) {
         });
     }
 
-    res.status(500).json({
+    const response = {
         error: "Internal server error",
-    });
+    };
+
+    if (process.env.NODE_ENV !== "production") {
+        response.details = err.message;
+        response.stack = err.stack;
+    }
+
+    res.status(500).json(response);
 }

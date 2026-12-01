@@ -3,20 +3,14 @@ import Joi from "joi";
 
 import { prisma } from "../config/index.js";
 import { validate } from "../middleware/validate.js";
+import { authenticate, authorize } from "../middleware/auth.js";
 
 const router = Router();
 
-const userSchema = Joi.object({
-    email: Joi.string().email().required(),
-    name: Joi.string().min(2).required(),
-    role: Joi.string().valid("USER", "ADMIN"),
-});
-
-const createUserSchema = userSchema;
-
-const updateUserSchema = userSchema
-    .fork(["email", "name"], (schema) => schema.optional())
-    .min(1);
+const updateUserSchema = Joi.object({
+    email: Joi.string().email().lowercase(),
+    name: Joi.string().min(2),
+}).min(1);
 
 router.param("id", (req, res, next, id) => {
     const userId = Number(id);
@@ -31,34 +25,59 @@ router.param("id", (req, res, next, id) => {
     next();
 });
 
-router.get("/", async (req, res) => {
-    const page = Math.max(1, Number(req.query.page) || 1);
-    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 10));
+router.get(
+    "/",
+    authenticate,
+    authorize("MODERATOR", "ADMIN"),
+    async (req, res) => {
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 10));
 
-    const [users, total] = await Promise.all([
-        prisma.user.findMany({
-            skip: (page - 1) * limit,
-            take: limit,
-            orderBy: { createdAt: "desc" },
-        }),
-        prisma.user.count(),
-    ]);
+        const [users, total] = await Promise.all([
+            prisma.user.findMany({
+                skip: (page - 1) * limit,
+                take: limit,
+                orderBy: { createdAt: "desc" },
+                select: {
+                    id: true,
+                    email: true,
+                    name: true,
+                    role: true,
+                    createdAt: true,
+                },
+            }),
+            prisma.user.count(),
+        ]);
 
-    res.json({
-        data: users,
-        meta: {
-            total,
-            page,
-            limit,
-            pages: Math.ceil(total / limit),
-        },
-    });
-});
+        res.json({
+            data: users,
+            meta: {
+                total,
+                page,
+                limit,
+                pages: Math.ceil(total / limit),
+            },
+        });
+    },
+);
 
-router.get("/:id", async (req, res) => {
+router.get("/:id", authenticate, async (req, res) => {
+    const isPrivileged = ["ADMIN", "MODERATOR"].includes(req.user.role);
+
+    if (!isPrivileged && req.user.id !== res.locals.userId) {
+        return res.status(403).json({
+            error: "Access forbidden",
+        });
+    }
+
     const user = await prisma.user.findUnique({
         where: { id: res.locals.userId },
-        include: {
+        select: {
+            id: true,
+            email: true,
+            name: true,
+            role: true,
+            createdAt: true,
             posts: {
                 orderBy: { createdAt: "desc" },
             },
@@ -74,24 +93,34 @@ router.get("/:id", async (req, res) => {
     res.json(user);
 });
 
-router.post("/", validate(createUserSchema), async (req, res) => {
-    const user = await prisma.user.create({
-        data: req.body,
-    });
+router.patch(
+    "/:id",
+    authenticate,
+    validate(updateUserSchema),
+    async (req, res) => {
+        if (req.user.id !== res.locals.userId && req.user.role !== "ADMIN") {
+            return res.status(403).json({
+                error: "Access forbidden",
+            });
+        }
 
-    res.status(201).json(user);
-});
+        const user = await prisma.user.update({
+            where: { id: res.locals.userId },
+            data: req.body,
+            select: {
+                id: true,
+                email: true,
+                name: true,
+                role: true,
+                createdAt: true,
+            },
+        });
 
-router.patch("/:id", validate(updateUserSchema), async (req, res) => {
-    const user = await prisma.user.update({
-        where: { id: res.locals.userId },
-        data: req.body,
-    });
+        res.json(user);
+    },
+);
 
-    res.json(user);
-});
-
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", authenticate, authorize("ADMIN"), async (req, res) => {
     await prisma.user.delete({
         where: { id: res.locals.userId },
     });

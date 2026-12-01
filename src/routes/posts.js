@@ -3,6 +3,7 @@ import Joi from "joi";
 
 import { prisma } from "../config/index.js";
 import { validate } from "../middleware/validate.js";
+import { authenticate, authorize } from "../middleware/auth.js";
 
 const router = Router();
 
@@ -10,18 +11,23 @@ const postSchema = Joi.object({
     title: Joi.string().required(),
     content: Joi.string().allow("", null),
     published: Joi.boolean(),
-    authorId: Joi.number().integer().positive().required(),
     tags: Joi.array().items(Joi.string().trim().min(1)),
 });
 
 const createPostSchema = postSchema;
 
 const updatePostSchema = postSchema
-    .fork(["title", "authorId"], (schema) => schema.optional())
+    .fork(["title"], (schema) => schema.optional())
     .min(1);
 
 const postRelations = {
-    author: true,
+    author: {
+        select: {
+            id: true,
+            name: true,
+            email: true,
+        },
+    },
     tags: true,
 };
 
@@ -38,7 +44,33 @@ router.param("id", (req, res, next, id) => {
     next();
 });
 
-router.get("/", async (req, res) => {
+async function checkPostOwnership(req, res, next) {
+    try {
+        const post = await prisma.post.findUnique({
+            where: { id: res.locals.postId },
+        });
+
+        if (!post) {
+            return res.status(404).json({
+                error: "Post not found",
+            });
+        }
+
+        const isPrivileged = ["ADMIN", "MODERATOR"].includes(req.user.role);
+
+        if (!isPrivileged && post.authorId !== req.user.id) {
+            return res.status(403).json({
+                error: "You can only modify your own posts",
+            });
+        }
+
+        next();
+    } catch (error) {
+        next(error);
+    }
+}
+
+router.get("/", authenticate, async (req, res) => {
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 10));
 
@@ -95,23 +127,8 @@ router.get("/", async (req, res) => {
     });
 });
 
-router.get("/:id", async (req, res) => {
-    const post = await prisma.post.findUnique({
-        where: { id: res.locals.postId },
-        include: postRelations,
-    });
-
-    if (!post) {
-        return res.status(404).json({
-            error: "Post not found",
-        });
-    }
-
-    res.json(post);
-});
-
-router.post("/", validate(createPostSchema), async (req, res) => {
-    const { title, content, published, authorId, tags = [] } = req.body;
+router.post("/", authenticate, validate(createPostSchema), async (req, res) => {
+    const { title, content, published, tags = [] } = req.body;
 
     const post = await prisma.post.create({
         data: {
@@ -119,7 +136,7 @@ router.post("/", validate(createPostSchema), async (req, res) => {
             content,
             published,
             author: {
-                connect: { id: authorId },
+                connect: { id: req.user.id },
             },
             tags: {
                 connectOrCreate: tags.map((name) => ({
@@ -134,35 +151,50 @@ router.post("/", validate(createPostSchema), async (req, res) => {
     res.status(201).json(post);
 });
 
-router.patch("/:id", validate(updatePostSchema), async (req, res) => {
-    const { authorId, tags, ...data } = req.body;
-
-    if (authorId !== undefined) {
-        data.author = {
-            connect: { id: authorId },
-        };
-    }
-
-    if (tags !== undefined) {
-        data.tags = {
-            set: [],
-            connectOrCreate: tags.map((name) => ({
-                where: { name },
-                create: { name },
-            })),
-        };
-    }
-
-    const post = await prisma.post.update({
+router.get("/:id", authenticate, async (req, res) => {
+    const post = await prisma.post.findUnique({
         where: { id: res.locals.postId },
-        data,
         include: postRelations,
     });
+
+    if (!post) {
+        return res.status(404).json({
+            error: "Post not found",
+        });
+    }
 
     res.json(post);
 });
 
-router.delete("/:id", async (req, res) => {
+router.patch(
+    "/:id",
+    authenticate,
+    checkPostOwnership,
+    validate(updatePostSchema),
+    async (req, res) => {
+        const { tags, ...data } = req.body;
+
+        if (tags !== undefined) {
+            data.tags = {
+                set: [],
+                connectOrCreate: tags.map((name) => ({
+                    where: { name },
+                    create: { name },
+                })),
+            };
+        }
+
+        const post = await prisma.post.update({
+            where: { id: res.locals.postId },
+            data,
+            include: postRelations,
+        });
+
+        res.json(post);
+    },
+);
+
+router.delete("/:id", authenticate, checkPostOwnership, async (req, res) => {
     await prisma.post.delete({
         where: { id: res.locals.postId },
     });
