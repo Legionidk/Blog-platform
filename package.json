@@ -5,9 +5,13 @@
     "license": "ISC",
     "author": "",
     "type": "module",
-    "main": "src/index.js",
+    "main": "src/server.js",
     "scripts": {
-        "dev": "nodemon src/index.js"
+        "dev": "nodemon src/server.js",
+        "start": "node src/server.js",
+        "pretest": "node scripts/prepareTestDb.js",
+        "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
+        "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch"
     },
     "dependencies": {
         "@prisma/client": "^6.19.3",
