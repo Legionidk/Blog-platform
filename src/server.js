@@ -1,20 +1,26 @@
-import dotenv from "dotenv";
+import "dotenv/config";
+
+import { createServer } from "node:http";
 
 import app from "./app.js";
 import { prisma } from "./config/index.js";
-
-dotenv.config();
+import { initializeSocket } from "./sockets/index.js";
 
 const PORT = process.env.PORT || 3000;
 
-const server = app.listen(PORT, () => {
+const server = createServer(app);
+
+const io = initializeSocket(server);
+
+server.listen(PORT, () => {
     console.log(`Server running on http://localhost:${PORT}`);
+    console.log("Socket.io is ready");
 });
 
 async function shutdown() {
     console.log("Shutting down server...");
 
-    server.close(async () => {
+    io.close(async () => {
         await prisma.$disconnect();
         process.exit(0);
     });
